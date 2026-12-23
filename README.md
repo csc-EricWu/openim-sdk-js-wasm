@@ -54,6 +54,17 @@ default 4500 ms. To change only the worker timeout for `initDB`, pass
 with a Go WASM core whose JavaScript callback timeout exceeds 60 seconds.
 Other database operations keep their existing timeouts.
 
+### Building the standalone Web package
+
+Run `npm ci` and `npm run pack:web` on the committed revision. The tarball
+in `dist/` includes the compiled SDK, workers and types. The application
+provides the three static assets separately. Install this tarball as a
+local file dependency and keep it with the application's lockfile.
+
+To retry a timed-out `initDB` once, use `retryInitDBOnTimeout: true` with
+`initDBTimeoutMs: 60000`. Use a Core with a callback deadline of at least
+130 seconds to allow both attempts and worker setup. The default is no retry.
+
 ### Logging In and Listening for Connection Status
 
 > Note: You need to [deploy](https://github.com/openimsdk/open-im-server#rocket-quick-start) OpenIM Server first, the default port of OpenIM Server is 10001, 10002.

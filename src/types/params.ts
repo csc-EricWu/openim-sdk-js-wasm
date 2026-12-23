@@ -30,6 +30,8 @@ export type WasmPathConfig = {
    * Keep it below the Go WASM core's JavaScript callback timeout.
    */
   initDBTimeoutMs?: number;
+  /** Retry initDB once with a fresh worker if the first request times out. */
+  retryInitDBOnTimeout?: boolean;
   debug?: boolean;
 };
 

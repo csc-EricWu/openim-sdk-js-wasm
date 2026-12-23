@@ -1,10 +1,12 @@
 import { initBackend } from 'absurd-sql-optimized/dist/indexeddb-main-thread';
 import { RPCMessageEvent, RPC, RPCError } from 'rpc-shooter';
 import { DatabaseErrorCode } from '@/constant';
+import type { WasmPathConfig } from '@/types/params';
 
 let rpc: RPC | undefined;
 let worker: Worker | undefined;
 let debug = false;
+let sqlWasmPath: string | undefined;
 const DATABASE_RPC_TIMEOUT_MS = 4500;
 
 function supportsModuleWorkers() {
@@ -71,6 +73,7 @@ function initWorker() {
       targetEndpoint: worker,
     }),
   });
+  return rpc;
 }
 
 function resetWorker() {
@@ -86,10 +89,14 @@ function resetWorker() {
 
 initWorker();
 
-function catchErrorHandle(error: unknown) {
-  // defined in rpc-shooter
-  if ((error as RPCError).code === -32300) {
-    resetWorker();
+function isWorkerTimeout(error: unknown) {
+  return (error as RPCError)?.code === RPC.CODES.CONNECT_TIMEOUT.code;
+}
+
+function catchErrorHandle(error: unknown, client: RPC) {
+  if (isWorkerTimeout(error)) {
+    // An old request can time out after a replacement worker is already live.
+    if (client === rpc) resetWorker();
 
     return JSON.stringify({
       data: '',
@@ -111,7 +118,8 @@ function registeMethodOnWindow(
   name: string,
   realName?: string,
   needStringify = true,
-  timeout = DATABASE_RPC_TIMEOUT_MS
+  timeout = DATABASE_RPC_TIMEOUT_MS,
+  retryInitDB = false
 ) {
   _logWrap(`=> (database api) registe ${realName ?? name}`);
 
@@ -124,13 +132,31 @@ function registeMethodOnWindow(
       return;
     }
 
+    let client: RPC = rpc;
     try {
       _logWrap(
         `=> (invoked by go wasm) run ${
           realName ?? name
         } method with args ${JSON.stringify(args)}`
       );
-      const response = await rpc.invoke(name, ...args, { timeout });
+      if (name === 'setSqlWasmPath') sqlWasmPath = args[0] as string;
+      let response;
+      try {
+        response = await client.invoke(name, ...args, { timeout });
+      } catch (error) {
+        if (!retryInitDB || client !== rpc || !isWorkerTimeout(error))
+          throw error;
+        resetWorker();
+        const replacement = initWorker();
+        if (!replacement) throw error;
+        client = replacement;
+        if (sqlWasmPath) {
+          await client.invoke('setSqlWasmPath', sqlWasmPath, {
+            timeout: DATABASE_RPC_TIMEOUT_MS,
+          });
+        }
+        response = await client.invoke(name, ...args, { timeout });
+      }
       _logWrap(
         `=> (invoked by go wasm) run ${realName ?? name} method with response `,
         JSON.stringify(response)
@@ -143,7 +169,7 @@ function registeMethodOnWindow(
       return JSON.stringify(response);
     } catch (error: unknown) {
       // defined in rpc-shooter
-      return catchErrorHandle(error);
+      return catchErrorHandle(error, client);
     }
   };
 }
@@ -151,7 +177,10 @@ function registeMethodOnWindow(
 // register method on window for go wasm invoke
 export function initDatabaseAPI(
   isLogStandardOutput = true,
-  initDBTimeoutMs = DATABASE_RPC_TIMEOUT_MS
+  {
+    initDBTimeoutMs = DATABASE_RPC_TIMEOUT_MS,
+    retryInitDBOnTimeout = false,
+  }: WasmPathConfig = {}
 ): void {
   if (!rpc) {
     return;
@@ -178,7 +207,13 @@ export function initDatabaseAPI(
     initDBTimeoutMs <= 2147483647
       ? initDBTimeoutMs
       : DATABASE_RPC_TIMEOUT_MS;
-  window.initDB = registeMethodOnWindow('initDB', undefined, true, timeout);
+  window.initDB = registeMethodOnWindow(
+    'initDB',
+    undefined,
+    true,
+    timeout,
+    retryInitDBOnTimeout
+  );
   window.closeDB = registeMethodOnWindow('closeDB');
 
   // message
@@ -500,16 +535,19 @@ export function initDatabaseAPI(
       return;
     }
 
+    const client = rpc;
     try {
       _logWrap('=> (invoked by go wasm) run exportDB method ');
-      const result = await rpc.invoke('exportDB', undefined, { timeout: 5000 });
+      const result = await client.invoke('exportDB', undefined, {
+        timeout: 5000,
+      });
       _logWrap(
         '=> (invoked by go wasm) run exportDB method with response ',
         JSON.stringify(result)
       );
       return result;
     } catch (error: unknown) {
-      catchErrorHandle(error);
+      catchErrorHandle(error, client);
     }
   };
 

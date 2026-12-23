@@ -72,7 +72,7 @@ async function fetchWithCache(url: string): Promise<Response> {
 
   const cache = await caches.open(CACHE_KEY);
   const cachedResponse = await cache.match(url);
-  if (cachedResponse && !(await isResourceUpdated())) {
+  if (cachedResponse?.ok && !(await isResourceUpdated())) {
     return cachedResponse;
   }
 
@@ -84,6 +84,9 @@ async function fetchAndUpdateCache(
   cache: Cache
 ): Promise<Response> {
   const response = await fetch(url, { cache: 'no-cache' });
+  if (!response.ok) {
+    throw new Error(`OpenIM WASM download failed: ${response.status}`);
+  }
   try {
     await cache.put(url, response.clone());
   } catch (error) {

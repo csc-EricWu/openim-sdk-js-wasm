@@ -72,6 +72,39 @@ test('initDB can wait longer than the default database RPC timeout', async ({
   expect(result.errCode, result.errMsg).toBe(0);
 });
 
+for (const stallBoth of [false, true]) {
+  test(
+    stallBoth
+      ? 'initDB stops after the second timeout'
+      : 'initDB retries once with the configured SQL WASM path',
+    async ({ page }) => {
+      await page.clock.install();
+      await page.goto('/');
+      let attempts = 0;
+      await page.route('**/assets/sql-wasm.wasm', async route => {
+        attempts++;
+        if (attempts === 1 || stallBoth) {
+          await page.clock.fastForward(61000);
+          return;
+        }
+        await route.continue();
+      });
+      await page.evaluate(() =>
+        (window as any).__OPENIM_E2E__.initialize({
+          coreWasmPath: '/assets/openIM.wasm',
+          sqlWasmPath: '/assets/sql-wasm.wasm',
+          initDBTimeoutMs: 60000,
+          retryInitDBOnTimeout: true,
+          debug: false,
+        })
+      );
+      const result = await invokeDatabase(page, 'initDB', ['retry_start', '']);
+      expect(attempts).toBe(2);
+      expect(result.errCode, result.errMsg).toBe(stallBoth ? 10003 : 0);
+    }
+  );
+}
+
 test('group-member database methods match the Go DB contract', async ({
   page,
 }) => {

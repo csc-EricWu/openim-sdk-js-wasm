@@ -24,6 +24,7 @@
   ],
   "scripts": {
     "build": "rimraf lib && rollup -c && tsc-alias",
+    "pack:web": "npm run build && node scripts/pack-web.mjs",
     "cm": "cz",
     "lint": "eslint ./src/ --fix",
     "prepare": "husky install",
